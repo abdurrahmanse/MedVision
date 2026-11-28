@@ -1,156 +1,105 @@
 # MedVision
 
-An enterprise-grade, end-to-end educational platform demonstrating deep learning deployment. This monorepo features a PyTorch Convolutional Neural Network (CNN) wrapped in a FastAPI backend, orchestrated with a PostgreSQL database, and surfaced via a Next.js frontend.
+Full-stack chest X-ray classification (Normal or Pneumonia) with a PyTorch CNN, a FastAPI backend and a Next.js frontend.
 
----
+**[Live demo](https://med-vision-web-opal.vercel.app)**
 
-## Problem
-The goal of this project is to demonstrate how to bridge the gap between machine learning research and production engineering. It highlights how to take a raw PyTorch model, wrap it in a secure and scalable API, manage prediction state in a relational database, and build a modern, responsive user interface to interact with the inference engine.
+> **Educational use only.** MedVision is not a medical device. Do not use it for diagnosis, and do not upload images that identify a patient.
 
-## Dataset
-The model is trained on a small educational subset of **PneumoniaMNIST** (part of [MedMNIST v2](https://medmnist.com/)): 28x28 grayscale chest X-rays labelled "Normal" or "Pneumonia". See [ml/DATASET.md](ml/DATASET.md) for details.
-*(Note: This project is strictly educational and is NOT intended for clinical use.)*
+## Features
 
-## Architecture
-This project uses a modern turborepo monorepo architecture:
-- **Client ➔** Next.js 16 App Router (React, TailwindCSS, TypeScript)
-- **API ➔** FastAPI (Python, Uvicorn)
-- **Inference ➔** PyTorch (CPU-bound TinyCNN)
-- **Data ➔** PostgreSQL (SQLAlchemy ORM)
-- **Cache ➔** Redis (optional: the API keeps working without it)
-- **Image storage ➔** Cloudflare R2, with local disk as the fallback
-- **Orchestration ➔** Turborepo and Docker Compose
+- Drag-and-drop upload of JPEG or PNG X-rays (up to 5MB)
+- Prediction history with search, filtering and sorting
+- Per-prediction analysis: class probabilities, influence map, model input, layer-by-layer pipeline and a reproducibility check
 
-Data moves synchronously: 
-1. The user uploads an image via the Next.js frontend.
-2. The image is securely streamed to the FastAPI backend.
-3. The image is resized, normalized, and converted into a PyTorch Tensor.
-4. The CNN outputs a classification and a confidence score.
-5. The result is persisted in PostgreSQL and returned to the client to update the UI.
+The influence map shows which image areas changed the model's score. It does not locate disease or identify clinical findings.
 
-## ML
-- **Preprocessing:** Images are converted to grayscale, resized to `28x28`, converted to Tensors, and normalized `(mean=[0.5], std=[0.5])`.
-- **Model:** A custom `TinyCNN` containing two Convolutional blocks (`Conv2d` -> `ReLU` -> `MaxPool2d`) and a linear classification head.
-- **Evaluation:** Evaluated using Binary Cross Entropy (BCEWithLogitsLoss) and standard binary classification accuracy metrics. A reproducible training pipeline is available in `ml/pipeline.py`.
+## Tech stack
 
-## API
-The FastAPI backend (`apps/api`) provides the following core endpoints:
-- `GET /api/v1/health`: Returns API health and readiness status.
-- `GET /api/v1/model`: Returns the currently loaded PyTorch model configuration and version.
-- `POST /api/v1/predictions`: Accepts a multipart/form-data image upload, runs inference, and saves the result.
-- `GET /api/v1/predictions`: Retrieves the 500 most recent inference records, newest first. The web app paginates them in the browser.
-- `GET /api/v1/predictions/{id}`: Retrieves a specific inference record by UUID.
-- `GET /api/v1/predictions/{id}/analysis`: Explains a saved prediction (see below).
-
-## Prediction analysis
-The detail page re-runs the stored image through the model and shows:
-- both class probabilities, the raw score and the decision threshold;
-- the 28x28 image the model actually receives, and every layer it passes through;
-- an **influence map** (occlusion sensitivity): each area is hidden in turn to measure how much the score changes;
-- a system check that the re-run reproduces the saved class and confidence.
-
-The influence map shows what moved the model's score. It does **not** locate disease or identify findings such as opacity or consolidation, which the model was never trained to recognise.
-
-### Measured performance (model v1.0.0, PneumoniaMNIST test split, 624 images)
-| Metric | Result |
+| Layer | Technology |
 | --- | --- |
-| Accuracy | 84.5% |
-| Sensitivity (pneumonia detected) | 78.7% (83 of 390 missed) |
-| Specificity (normal recognised) | 94.0% |
-| Accuracy when confidence is 99% or higher | 94.6% |
+| Web | Next.js 16, React 19, TypeScript, Tailwind CSS, TanStack Query |
+| API | FastAPI, SQLAlchemy, Alembic |
+| Model | PyTorch (TinyCNN, 28x28 grayscale input) |
+| Data | PostgreSQL (Neon), Redis (Upstash, optional), Cloudflare R2 |
+| Hosting | Vercel (web), Render (API) |
 
-These numbers are stored in `evaluation.json` next to the model weights and are shown only when its `model_version` matches the loaded model. Measure again whenever the weights change. Note that `ml/pipeline.py` stops after a single training batch, so it does not reproduce a fully trained model.
+## Project structure
 
-## Frontend
-The Next.js web application (`apps/web`) allows users to:
-- Securely upload medical imagery (JPEG/PNG) via a drag-and-drop zone.
-- View real-time loading states while the PyTorch model processes the image.
-- Immediately view the diagnostic prediction and the model's confidence interval.
-- Browse a persistent history table of all previous predictions generated by the system.
-
-## Database
-A PostgreSQL database securely stores:
-- `id` (UUIDv4)
-- `predicted_class` (String: "Normal" or "Pneumonia")
-- `confidence` (Float: 0.0 to 1.0)
-- `model_version` (String: e.g., "v1.1.0")
-- `image_url` (String: Path to local storage or CDN)
-- `created_at` (UTC timestamp, indexed)
-
-Uploads are limited to 5MB and 25 megapixels. `POST /api/v1/predictions` allows 5 requests per minute per client, and the history list allows 30.
-
-## Run locally
-
-You need Node.js 20+, pnpm, [uv](https://docs.astral.sh/uv/) and, for the bundled database, Docker. Settings are read from a `.env` file in the repository root. At minimum, set `DATABASE_URL`, using one of these:
-
-```bash
-# A hosted Neon database
-DATABASE_URL=postgresql+asyncpg://<user>:<password>@<neon-host>/<database>
-
-# Or the bundled Docker database (default credentials)
-DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/medvision
+```
+apps/web     Next.js frontend
+apps/api     FastAPI backend and model inference
+apps/docs    Documentation site
+ml           Training pipeline and dataset
+packages     Shared configuration and UI
 ```
 
-> If local development uses the same Neon database as production, local uploads, deletes and migrations change production data. A separate [Neon branch](https://neon.com/docs/introduction/branching) avoids that. Use the same R2 settings as the database's other users, so that saved image links keep working.
+## Getting started
 
-**Option 1: Native development**
+**Requirements:** Node.js 20+, pnpm, [uv](https://docs.astral.sh/uv/), and either a PostgreSQL database such as Neon or Docker.
+
+Create `.env` in the repository root:
+
+```bash
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>/<database>
+```
+
+For the bundled Docker database, use `postgresql+asyncpg://postgres:postgres@localhost:5433/medvision` and start it with `docker compose up -d --wait db`.
+
+Then run:
+
 ```bash
 pnpm install
-
-# 1. Bundled database only (listens on port 5433). Skip this with Neon
-docker compose up -d --wait db
-
-# 2. Create or update the tables (run again after pulling new migrations)
 (cd apps/api && PYTHONPATH=. uv run alembic upgrade head)
-
-# 3. Run the web, docs and API services
 pnpm dev
 ```
-The frontend is at `http://localhost:3000`, the docs at `http://localhost:3001` and the API at `http://localhost:8000`.
 
-> **"Failed to fetch history"?** The API cannot query the database. Check `http://localhost:8000/api/v1/health`. If it reports `"database": "disconnected"`, check `DATABASE_URL`. With the bundled database, run step 1 (and step 2 if the database is new).
+| Service | URL |
+| --- | --- |
+| Web | http://localhost:3000 |
+| Docs | http://localhost:3001 |
+| API (interactive reference at `/docs`) | http://localhost:8000 |
 
-**Option 2: Docker Compose**
-```bash
-docker compose up --build
-```
+> Sharing the production database for local development means local uploads and migrations change live data. A [Neon branch](https://neon.com/docs/introduction/branching) avoids this.
 
-## Deployment
-- **API:** Render, built from [apps/api/Dockerfile](apps/api/Dockerfile) as configured in [render.yaml](render.yaml). Migrations run each time the container starts.
-- **Web:** Vercel. Set `NEXT_PUBLIC_API_URL` to the API's public URL; it is applied at build time.
-- **Services:** Neon (PostgreSQL), Upstash (Redis) and Cloudflare R2 (images). Set all five `CLOUDFLARE_R2_*` variables on the API. Without R2, images go to local disk, which Render's free plan erases on restart.
+If history fails to load, open `http://localhost:8000/api/v1/health` and confirm that `database` is `connected`.
 
-### Cold starts
-Render's free plan puts the API to sleep when it is idle, and the next request waits while it wakes up. The web app pings the API as soon as the site opens and allows up to three minutes for a response.
+## API
 
-The [keep-alive workflow](.github/workflows/keep-alive.yml) is only best effort. GitHub can delay scheduled runs by hours and disables them after 60 days without repository activity. For a dependable setup, use an external uptime monitor that calls `/api/v1/health` every 5 to 10 minutes, or a paid instance that does not sleep. The health check queries the database, so frequent pings also keep Neon awake and use its free compute allowance.
+Base path: `/api/v1`
 
-Hosting the API, database and Redis in the same region keeps request latency low.
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/health` | API and database status |
+| `GET` | `/model` | Loaded model configuration |
+| `POST` | `/predictions` | Upload an image and classify it (5 requests per minute) |
+| `GET` | `/predictions` | 500 most recent predictions |
+| `GET` | `/predictions/{id}` | A single prediction |
+| `GET` | `/predictions/{id}/analysis` | How the model reached the result |
+
+## Model performance
+
+Model v1.0.0 on the [PneumoniaMNIST](https://medmnist.com/) test split (624 images):
+
+| Accuracy | Sensitivity | Specificity |
+| --- | --- | --- |
+| 84.5% | 78.7% | 94.0% |
+
+The model misses about one in five pneumonia cases, and high confidence does not guarantee a correct result. `ml/pipeline.py` is a pipeline demonstration that trains on a single batch, so it does not reproduce these weights. Update `evaluation.json` whenever the weights change. See the [dataset card](ml/DATASET.md) and [limitations](LIMITATIONS.md).
 
 ## Testing
 
-**Backend (Pytest)**, which uses an in-memory database and never uploads to R2:
 ```bash
-cd apps/api
-PYTHONPATH=. uv run pytest
+# API
+cd apps/api && PYTHONPATH=. uv run pytest
+
+# Web
+cd apps/web && pnpm exec vitest run && pnpm lint && pnpm build
 ```
 
-**Frontend (Vitest, lint and build)**
-```bash
-cd apps/web
-pnpm exec vitest run
-pnpm lint
-pnpm build
-```
+## Deployment
 
-**End-to-End (Playwright)**, with the app running:
-```bash
-cd apps/web
-pnpm e2e:headless
-```
+- **API:** Render builds [apps/api/Dockerfile](apps/api/Dockerfile) using [render.yaml](render.yaml). Migrations run on startup. Set the database, Redis and `CLOUDFLARE_R2_*` variables. Without R2, uploads are lost when the server restarts.
+- **Web:** Vercel. Set `NEXT_PUBLIC_API_URL` to the API URL.
 
-The workflow files under `apps/web/.github/` came with the frontend starter template. GitHub only runs workflows from the root `.github/` directory, so they do not run.
-
-## Limitations
-- **Medical Disclaimer:** This system is built strictly for educational software engineering purposes. The `TinyCNN` model architecture is drastically downscaled for rapid compilation and is in no way fit for actual medical diagnosis.
-- **Hardware Acceleration:** The current Docker setup compiles PyTorch for CPU execution to ensure cross-platform compatibility. Production deployments should modify the Dockerfile to include CUDA/MPS drivers for GPU acceleration.
+Render's free plan sleeps when idle, so the first request can be slow. The [keep-alive workflow](.github/workflows/keep-alive.yml) is best effort because GitHub may delay or disable scheduled runs. Use an external uptime monitor or an always-on plan for reliable response times.
