@@ -26,7 +26,7 @@ The influence map shows which image areas changed the model's score. It does not
 
 ## Project structure
 
-```
+```text
 apps/web     Next.js frontend
 apps/api     FastAPI backend and model inference
 apps/docs    Documentation site
@@ -56,9 +56,9 @@ pnpm dev
 
 | Service | URL |
 | --- | --- |
-| Web | http://localhost:3000 |
-| Docs | http://localhost:3001 |
-| API (interactive reference at `/docs`) | http://localhost:8000 |
+| Web | <http://localhost:3000> |
+| Docs | <http://localhost:3001> |
+| API (interactive reference at `/docs`) | <http://localhost:8000> |
 
 > Sharing the production database for local development means local uploads and migrations change live data. A [Neon branch](https://neon.com/docs/introduction/branching) avoids this.
 
