@@ -24,6 +24,8 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { PredictionResult } from "types"
 import { FilterClass, useHistoryTable } from "hooks/use-history-table"
+import { useHydrated } from "hooks/use-hydrated"
+import { formatDate } from "lib/format-date"
 import { resolveImageUrl } from "lib/config"
 
 interface HistoryTableProps {
@@ -32,6 +34,7 @@ interface HistoryTableProps {
 
 export function HistoryTable({ predictions }: HistoryTableProps) {
   const router = useRouter()
+  const hydrated = useHydrated()
   const {
     currentPage,
     setCurrentPage,
@@ -179,7 +182,8 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200/50 dark:divide-gray-700/50">
-                    <AnimatePresence mode="popLayout">
+                    {/* initial={false}: rows in the server HTML must be visible without waiting for JavaScript */}
+                    <AnimatePresence mode="popLayout" initial={false}>
                       {visiblePredictions.map((p) => (
                         <motion.tr
                           key={p.id}
@@ -217,13 +221,11 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
                             {p.model_version}
                           </td>
                           <td className="px-4 py-4 text-sm font-bold whitespace-nowrap text-gray-700 sm:px-8 sm:py-6 sm:text-base dark:text-gray-300">
-                            {new Date(p.created_at).toLocaleString(undefined, {
-                              year: "numeric",
-                              month: "short",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {formatDate(
+                              p.created_at,
+                              { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" },
+                              hydrated
+                            )}
                           </td>
                         </motion.tr>
                       ))}
@@ -275,7 +277,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
                         {(p.confidence * 100).toFixed(1)}%
                       </h4>
                       <p className="text-xs font-bold text-gray-500 dark:text-gray-400">
-                        {new Date(p.created_at).toLocaleDateString()}
+                        {formatDate(p.created_at, { year: "numeric", month: "numeric", day: "numeric" }, hydrated)}
                       </p>
                       <p className="w-full truncate text-[10px] font-bold tracking-widest text-gray-400 uppercase dark:text-gray-500">
                         ID: {p.id.split("-")[0]}...

@@ -9,4 +9,4 @@
 1. **Rate Limiting**: IP-based rate limiting is easily spoofable or problematic for users behind corporate NATs.
 
 ## Technical Debt
-1. **Container Orchestration**: We rely on `docker-compose`. For production scale, a Kubernetes Helm chart would be necessary.
+1. **Single Instance Hosting**: The API runs as one instance on a free hosting plan, which sleeps when idle. Production use would need an always-on, scalable deployment.

@@ -8,8 +8,6 @@ const apiUrl = new URL(env.NEXT_PUBLIC_API_URL)
 
 const config: NextConfig = {
   reactStrictMode: true,
-  // Disable standalone mode on Vercel to prevent .nft.json tracing errors
-  output: process.env.VERCEL ? undefined : "standalone",
   logging: {
     fetches: {
       fullUrl: true,

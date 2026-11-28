@@ -14,7 +14,7 @@ settings = get_settings()
 try:
     limiter = Limiter(
         key_func=get_remote_address,
-        storage_uri=settings.resolved_redis_url,
+        storage_uri=settings.redis_url,
         storage_options={"socket_connect_timeout": 2, "socket_timeout": 2},
         strategy="fixed-window",
         in_memory_fallback_enabled=True,

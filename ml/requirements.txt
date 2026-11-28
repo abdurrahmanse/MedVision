@@ -3,10 +3,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # MedVision ML Python Dependencies
 # Pinned to latest stable versions as of September 2026
-# Install ONLY inside Docker or the project .venv — never globally!
+# Install ONLY inside a virtual environment — never globally!
 #
-#   Docker:   docker compose exec ml pip install -r requirements.txt
-#   Local:    source ml/.venv/bin/activate && pip install -r requirements.txt
+#   source ml/.venv/bin/activate && pip install -r ml/requirements.txt
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ─── Core Data Science ────────────────────────────────────────────────────────

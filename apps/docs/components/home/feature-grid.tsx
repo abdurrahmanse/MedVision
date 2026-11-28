@@ -17,9 +17,9 @@ const FEATURES = [
     description: "Persistent prediction history with Alembic",
   },
   {
-    icon: "🐳",
-    label: "Docker Compose",
-    description: "One-command full-stack deployment",
+    icon: "🚀",
+    label: "Cloud Deployment",
+    description: "Web on Vercel, API on Render",
   },
   {
     icon: "🔒",

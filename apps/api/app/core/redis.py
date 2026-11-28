@@ -22,7 +22,7 @@ async def init_redis():
     client = None
     try:
         client = redis.from_url(
-            settings.resolved_redis_url,
+            settings.redis_url,
             encoding="utf-8",
             decode_responses=True,
             socket_connect_timeout=SOCKET_TIMEOUT_SECONDS,

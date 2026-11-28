@@ -5,7 +5,8 @@ services:
     rootDir: apps/api
     dockerfilePath: ./Dockerfile
     plan: free
-    healthCheckPath: /api/v1/health
+    # Render calls this often, so it must not query (and wake) the database
+    healthCheckPath: /api/v1/model
     envVars:
       - key: ENVIRONMENT
         value: "production"

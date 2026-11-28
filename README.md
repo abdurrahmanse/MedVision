@@ -36,15 +36,13 @@ packages     Shared configuration and UI
 
 ## Getting started
 
-**Requirements:** Node.js 20+, pnpm, [uv](https://docs.astral.sh/uv/), and either a PostgreSQL database such as Neon or Docker.
+**Requirements:** Node.js 20+, pnpm, [uv](https://docs.astral.sh/uv/), and a PostgreSQL database such as [Neon](https://neon.com).
 
 Create `.env` in the repository root:
 
 ```bash
 DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>/<database>
 ```
-
-For the bundled Docker database, use `postgresql+asyncpg://postgres:postgres@localhost:5433/medvision` and start it with `docker compose up -d --wait db`.
 
 Then run:
 
@@ -99,7 +97,9 @@ cd apps/web && pnpm exec vitest run && pnpm lint && pnpm build
 
 ## Deployment
 
-- **API:** Render builds [apps/api/Dockerfile](apps/api/Dockerfile) using [render.yaml](render.yaml). Migrations run on startup. Set the database, Redis and `CLOUDFLARE_R2_*` variables. Without R2, uploads are lost when the server restarts.
+- **API:** Render builds the service from [apps/api/Dockerfile](apps/api/Dockerfile) using [render.yaml](render.yaml). Migrations run on startup. Set the database, Redis and `CLOUDFLARE_R2_*` variables. Without R2, uploads are lost when the server restarts.
 - **Web:** Vercel. Set `NEXT_PUBLIC_API_URL` to the API URL.
 
-Render's free plan sleeps when idle, so the first request can be slow. The [keep-alive workflow](.github/workflows/keep-alive.yml) is best effort because GitHub may delay or disable scheduled runs. Use an external uptime monitor or an always-on plan for reliable response times.
+The history page is prebuilt with data and refreshed in the background, so saved records appear even while the API is asleep. Uploading and analysis still need a running API.
+
+Render's free plan sleeps when idle, so the first of those requests can be slow. The [keep-alive workflow](.github/workflows/keep-alive.yml) is best effort because GitHub may delay or disable scheduled runs. For reliable response times, point an external uptime monitor at `/api/v1/model` every 5 to 10 minutes, or use an always-on plan. That endpoint does not query the database, so Neon can still suspend.

@@ -7,7 +7,6 @@ const STACK = [
   { name: "FastAPI", src: "https://cdn.worldvectorlogo.com/logos/fastapi-1.svg" },
   { name: "PyTorch", src: "https://upload.wikimedia.org/wikipedia/commons/1/10/PyTorch_logo_icon.svg" },
   { name: "PostgreSQL", src: "https://upload.wikimedia.org/wikipedia/commons/2/29/Postgresql_elephant.svg" },
-  { name: "Docker", src: "https://cdn.worldvectorlogo.com/logos/docker.svg" },
   { name: "Turborepo", src: "https://avatars.githubusercontent.com/u/101892801?s=200&v=4" },
 ];
 

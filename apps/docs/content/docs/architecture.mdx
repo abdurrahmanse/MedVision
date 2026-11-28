@@ -23,7 +23,7 @@ User Browser
     ▼
  Next.js (apps/web)
     │
-    │  HTTP → http://api:8000
+    │  HTTPS → API URL
     ▼
  FastAPI (apps/api)
     │
@@ -41,23 +41,13 @@ User Browser
 
 ## Infrastructure
 
-```
-┌─────────────────────────────────────────┐
-│              Docker Network             │
-│                                         │
-│  ┌──────────┐      ┌──────────────┐    │
-│  │  web     │─────▶│     api      │    │
-│  │ :3000    │      │    :8000     │    │
-│  └──────────┘      └──────┬───────┘    │
-│                           │             │
-│              ┌────────────┼────────┐   │
-│              ▼            ▼        ▼   │
-│         ┌────────┐  ┌────────┐  ┌───┐ │
-│         │  db    │  │ cache  │  │ ml│ │
-│         │  :5432 │  │  :6379 │  │   │ │
-│         └────────┘  └────────┘  └───┘ │
-└─────────────────────────────────────────┘
-```
+| Part | Service |
+|---|---|
+| Web and docs | Vercel |
+| API and model | Render |
+| Database | Neon (PostgreSQL) |
+| Cache | Upstash (Redis, optional) |
+| Image storage | Cloudflare R2 |
 
 ## Security Layers
 

@@ -69,8 +69,7 @@ This generates a fully-auditable `model_config.json` artifact:
 - **Split**: Train / Validation / Test
 
 <Callout type="info">
-  The model weights (`pneumonia_classifier_v1.pt`) are mounted via Docker volume from `./ml/models`.
-  They are not committed to Git to keep the repository lean.
+  The API loads the weights from the path in `MODEL_PATH`. The deployed copy is `apps/api/models/pneumonia_classifier_v1.pt`.
 </Callout>
 
 ## Model Versioning

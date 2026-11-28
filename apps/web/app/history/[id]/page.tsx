@@ -6,7 +6,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { PredictionResult, PredictionResultSchema } from "lib/schemas/prediction"
-import { resolveImageUrl, SERVER_API_BASE } from "lib/config"
+import { API_BASE, resolveImageUrl } from "lib/config"
 
 interface PredictionDetailProps {
   params: Promise<{ id: string }>
@@ -18,7 +18,7 @@ async function getPrediction(id: string): Promise<PredictionResult | null> {
   if (!UUID_PATTERN.test(id)) return null
 
   // A saved prediction never changes, so it can be cached instead of fetched on every visit
-  const res = await fetch(`${SERVER_API_BASE}/api/v1/predictions/${id}`, {
+  const res = await fetch(`${API_BASE}/api/v1/predictions/${id}`, {
     next: { revalidate: 3600 },
     signal: AbortSignal.timeout(55_000),
   })
