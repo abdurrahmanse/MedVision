@@ -1,0 +1,12 @@
+{
+    "model_version": "v1.0.0",
+    "dataset": "PneumoniaMNIST test split",
+    "samples": 624,
+    "true_positive": 307,
+    "true_negative": 220,
+    "false_positive": 14,
+    "false_negative": 83,
+    "high_confidence_threshold": 0.99,
+    "high_confidence_samples": 167,
+    "high_confidence_accuracy": 0.9461
+}

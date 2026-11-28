@@ -1,5 +1,14 @@
+import io
+import os
+
 import pytest
+from PIL import Image
 from httpx import AsyncClient
+
+from app.main import app
+from app.ml.predict import PneumoniaPredictor
+
+MODELS_DIR = os.path.join(os.path.dirname(__file__), "..", "models")
 
 @pytest.mark.asyncio
 async def test_health_endpoint(client: AsyncClient):
@@ -78,3 +87,43 @@ async def test_predict_oversized_file(client: AsyncClient):
     response = await client.post("/api/v1/predictions", files=files)
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+@pytest.mark.asyncio
+async def test_predict_flat_image_is_rejected(client: AsyncClient, undersized_image_bytes: bytes):
+    buffer = io.BytesIO()
+    Image.new('RGB', (100, 100), color='white').save(buffer, format='JPEG')
+    response = await client.post("/api/v1/predictions", files={"image": ("white.jpg", buffer.getvalue(), "image/jpeg")})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "NOT_AN_XRAY"
+
+@pytest.mark.asyncio
+async def test_timestamps_include_utc_offset(client: AsyncClient, valid_image_bytes: bytes):
+    files = {"image": ("test.jpg", valid_image_bytes, "image/jpeg")}
+    created = (await client.post("/api/v1/predictions", files=files)).json()
+    listed = (await client.get("/api/v1/predictions")).json()
+    fetched = (await client.get(f"/api/v1/predictions/{created['id']}")).json()
+    for record in (created, listed[0], fetched):
+        assert record["created_at"].endswith("Z")
+
+@pytest.mark.asyncio
+async def test_analysis_explains_saved_prediction(client: AsyncClient, valid_image_bytes: bytes):
+    # The real model, so the analysis is computed rather than mocked
+    app.state.predictor = PneumoniaPredictor(models_dir=MODELS_DIR)
+    files = {"image": ("test.jpg", valid_image_bytes, "image/jpeg")}
+    created = (await client.post("/api/v1/predictions", files=files)).json()
+
+    response = await client.get(f"/api/v1/predictions/{created['id']}/analysis")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["matches_saved_result"] is True
+    assert data["pneumonia_probability"] + data["normal_probability"] == pytest.approx(1, abs=1e-5)
+    assert len(data["influence_map"]) == 28 and len(data["input_pixels"][0]) == 28
+    assert len(data["regions"]) == 9
+    assert data["total_parameters"] == sum(layer["parameters"] for layer in data["layers"])
+    assert data["evaluation"]["samples"] == 624
+
+@pytest.mark.asyncio
+async def test_analysis_of_unknown_prediction_is_404(client: AsyncClient):
+    app.state.predictor = PneumoniaPredictor(models_dir=MODELS_DIR)
+    response = await client.get("/api/v1/predictions/00000000-0000-0000-0000-000000000000/analysis")
+    assert response.status_code == 404

@@ -1,16 +1,14 @@
-from fastapi import APIRouter
-import json
-import os
+from fastapi import APIRouter, Request
+
+from app.core.errors import APIError
 
 router = APIRouter()
 
+
 @router.get("")
-def get_model_info():
-    # Use relative path from this file to locate the weights directory safely
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    config_path = os.path.join(current_dir, "../../../ml/weights/model_config.json")
-    
-    if os.path.exists(config_path):
-        with open(config_path, "r") as f:
-            return json.load(f)
-    return {"error": "Model configuration not found."}
+def get_model_info(request: Request):
+    # Report the config of the model that is actually loaded
+    config = getattr(getattr(request.app.state, "predictor", None), "model_config", None)
+    if not config:
+        raise APIError(code="MODEL_UNAVAILABLE", message="Model configuration not found.", status_code=503)
+    return {**config, "input_shape": config.get("input_size")}

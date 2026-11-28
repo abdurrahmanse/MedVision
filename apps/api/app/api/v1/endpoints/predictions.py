@@ -55,3 +55,12 @@ async def get_prediction(id: str, request: Request, db: AsyncSession = Depends(g
     """
     request_id = getattr(request.state, "request_id", "unknown")
     return await PredictionService.get_prediction_by_id(db, id, request_id)
+
+@router.get("/{id}/analysis")
+@limiter.limit("30/minute")
+async def get_prediction_analysis(id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """
+    Explain a saved prediction: class probabilities, influential image areas and model details.
+    """
+    request_id = getattr(request.state, "request_id", "unknown")
+    return await PredictionService.get_analysis(db, request.app.state.predictor, id, request_id)

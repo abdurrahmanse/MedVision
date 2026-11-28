@@ -1,4 +1,5 @@
-import { CheckCircle2 } from "lucide-react"
+import { ArrowRight, CheckCircle2 } from "lucide-react"
+import Link from "next/link"
 import { PredictionResult as PredictionResultType } from "types"
 
 interface PredictionResultProps {
@@ -26,6 +27,12 @@ export function PredictionResult({ result }: PredictionResultProps) {
             <p className="font-black text-xl sm:text-2xl">{result.model_version}</p>
           </div>
         </div>
+        <Link
+          href={`/history/${result.id}`}
+          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg border-2 border-black bg-white px-5 py-3 font-extrabold text-black transition-all hover:bg-black hover:text-white sm:w-auto"
+        >
+          View full analysis <ArrowRight className="h-5 w-5" />
+        </Link>
       </div>
     </div>
   )

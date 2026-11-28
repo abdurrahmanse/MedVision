@@ -1,46 +1,42 @@
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
-from fastapi import FastAPI
+from slowapi.util import get_remote_address
+
 from app.core.config import get_settings
+from app.core.logging import logger
 
 settings = get_settings()
 
-# Initialize rate limiter using Redis for distributed storage
-# Fix: Ensure redis driver is specified if missing, though slowapi supports redis:// directly
-
-
-
-redis_url = settings.redis_url
-import os
-from urllib.parse import urlparse, urlunparse
-if not os.path.exists("/.dockerenv"):
-    parsed = urlparse(redis_url)
-    if parsed.hostname in ["cache", "localhost"]:
-        netloc = "127.0.0.1"
-        if parsed.port:
-            netloc += f":{parsed.port}"
-        else:
-            netloc += ":6379"
-        parsed = parsed._replace(netloc=netloc)
-        redis_url = urlunparse(parsed)
-
-if redis_url.startswith("redis://"):
-    pass
-
-
-
-
+# Redis-backed rate limiting with an in-memory fallback, so a Redis outage cannot break the API.
+# Short socket timeouts matter because slowapi talks to Redis synchronously.
 try:
     limiter = Limiter(
         key_func=get_remote_address,
-        storage_uri=redis_url,
-        strategy="fixed-window"
+        storage_uri=settings.resolved_redis_url,
+        storage_options={"socket_connect_timeout": 2, "socket_timeout": 2},
+        strategy="fixed-window",
+        in_memory_fallback_enabled=True,
     )
-except Exception:
-    # Fallback to memory if Redis is improperly formatted
+except Exception as e:
+    logger.warning(f"Invalid rate limit storage ({type(e).__name__}). Using in-memory limits.")
     limiter = Limiter(key_func=get_remote_address)
+
+
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    # Same error envelope as every other API error, so the client can show the message
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": {
+                "code": "RATE_LIMITED",
+                "message": f"Too many requests (limit: {exc.detail}). Please wait a moment and try again.",
+            }
+        },
+    )
+
 
 def setup_rate_limiting(app: FastAPI):
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_handler)

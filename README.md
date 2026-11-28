@@ -8,16 +8,17 @@ An enterprise-grade, end-to-end educational platform demonstrating deep learning
 The goal of this project is to demonstrate how to bridge the gap between machine learning research and production engineering. It highlights how to take a raw PyTorch model, wrap it in a secure and scalable API, manage prediction state in a relational database, and build a modern, responsive user interface to interact with the inference engine.
 
 ## Dataset
-The model was trained on the open-source **Chest X-Ray Images (Pneumonia)** dataset, originally sourced from Kaggle and Mendeley Data. It contains thousands of validated pediatric chest X-ray images, categorized into "Normal" and "Pneumonia". 
+The model is trained on a small educational subset of **PneumoniaMNIST** (part of [MedMNIST v2](https://medmnist.com/)): 28x28 grayscale chest X-rays labelled "Normal" or "Pneumonia". See [ml/DATASET.md](ml/DATASET.md) for details.
 *(Note: This project is strictly educational and is NOT intended for clinical use.)*
 
 ## Architecture
 This project uses a modern turborepo monorepo architecture:
-- **Client ➔** Next.js 14 App Router (React, TailwindCSS, TypeScript)
+- **Client ➔** Next.js 16 App Router (React, TailwindCSS, TypeScript)
 - **API ➔** FastAPI (Python, Uvicorn)
 - **Inference ➔** PyTorch (CPU-bound TinyCNN)
 - **Data ➔** PostgreSQL (SQLAlchemy ORM)
-- **Cache ➔** Redis
+- **Cache ➔** Redis (optional: the API keeps working without it)
+- **Image storage ➔** Cloudflare R2, with local disk as the fallback
 - **Orchestration ➔** Turborepo and Docker Compose
 
 Data moves synchronously: 
@@ -37,8 +38,28 @@ The FastAPI backend (`apps/api`) provides the following core endpoints:
 - `GET /api/v1/health`: Returns API health and readiness status.
 - `GET /api/v1/model`: Returns the currently loaded PyTorch model configuration and version.
 - `POST /api/v1/predictions`: Accepts a multipart/form-data image upload, runs inference, and saves the result.
-- `GET /api/v1/predictions`: Retrieves the historical inference log (paginated).
+- `GET /api/v1/predictions`: Retrieves the 500 most recent inference records, newest first. The web app paginates them in the browser.
 - `GET /api/v1/predictions/{id}`: Retrieves a specific inference record by UUID.
+- `GET /api/v1/predictions/{id}/analysis`: Explains a saved prediction (see below).
+
+## Prediction analysis
+The detail page re-runs the stored image through the model and shows:
+- both class probabilities, the raw score and the decision threshold;
+- the 28x28 image the model actually receives, and every layer it passes through;
+- an **influence map** (occlusion sensitivity): each area is hidden in turn to measure how much the score changes;
+- a system check that the re-run reproduces the saved class and confidence.
+
+The influence map shows what moved the model's score. It does **not** locate disease or identify findings such as opacity or consolidation, which the model was never trained to recognise.
+
+### Measured performance (model v1.0.0, PneumoniaMNIST test split, 624 images)
+| Metric | Result |
+| --- | --- |
+| Accuracy | 84.5% |
+| Sensitivity (pneumonia detected) | 78.7% (83 of 390 missed) |
+| Specificity (normal recognised) | 94.0% |
+| Accuracy when confidence is 99% or higher | 94.6% |
+
+These numbers are stored in `evaluation.json` next to the model weights and are shown only when its `model_version` matches the loaded model. Measure again whenever the weights change. Note that `ml/pipeline.py` stops after a single training batch, so it does not reproduce a fully trained model.
 
 ## Frontend
 The Next.js web application (`apps/web`) allows users to:
@@ -54,46 +75,81 @@ A PostgreSQL database securely stores:
 - `confidence` (Float: 0.0 to 1.0)
 - `model_version` (String: e.g., "v1.1.0")
 - `image_url` (String: Path to local storage or CDN)
-- `created_at` (Timestamp)
+- `created_at` (UTC timestamp, indexed)
+
+Uploads are limited to 5MB and 25 megapixels. `POST /api/v1/predictions` allows 5 requests per minute per client, and the history list allows 30.
 
 ## Run locally
 
-**Option 1: Docker Compose (Recommended)**
+You need Node.js 20+, pnpm, [uv](https://docs.astral.sh/uv/) and, for the bundled database, Docker. Settings are read from a `.env` file in the repository root. At minimum, set `DATABASE_URL`, using one of these:
+
 ```bash
-# Spin up the entire enterprise stack (Postgres, Redis, FastAPI, Next.js)
+# A hosted Neon database
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@<neon-host>/<database>
+
+# Or the bundled Docker database (default credentials)
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5433/medvision
+```
+
+> If local development uses the same Neon database as production, local uploads, deletes and migrations change production data. A separate [Neon branch](https://neon.com/docs/introduction/branching) avoids that. Use the same R2 settings as the database's other users, so that saved image links keep working.
+
+**Option 1: Native development**
+```bash
+pnpm install
+
+# 1. Bundled database only (listens on port 5433). Skip this with Neon
+docker compose up -d --wait db
+
+# 2. Create or update the tables (run again after pulling new migrations)
+(cd apps/api && PYTHONPATH=. uv run alembic upgrade head)
+
+# 3. Run the web, docs and API services
+pnpm dev
+```
+The frontend is at `http://localhost:3000`, the docs at `http://localhost:3001` and the API at `http://localhost:8000`.
+
+> **"Failed to fetch history"?** The API cannot query the database. Check `http://localhost:8000/api/v1/health`. If it reports `"database": "disconnected"`, check `DATABASE_URL`. With the bundled database, run step 1 (and step 2 if the database is new).
+
+**Option 2: Docker Compose**
+```bash
 docker compose up --build
 ```
 
-**Option 2: Turborepo Native**
-```bash
-# Install dependencies
-pnpm install
+## Deployment
+- **API:** Render, built from [apps/api/Dockerfile](apps/api/Dockerfile) as configured in [render.yaml](render.yaml). Migrations run each time the container starts.
+- **Web:** Vercel. Set `NEXT_PUBLIC_API_URL` to the API's public URL; it is applied at build time.
+- **Services:** Neon (PostgreSQL), Upstash (Redis) and Cloudflare R2 (images). Set all five `CLOUDFLARE_R2_*` variables on the API. Without R2, images go to local disk, which Render's free plan erases on restart.
 
-# Run the Next.js and FastAPI services concurrently
-pnpm dev
-```
-*(The frontend will be available at `http://localhost:3000` and the API at `http://localhost:8000`)*
+### Cold starts
+Render's free plan puts the API to sleep when it is idle, and the next request waits while it wakes up. The web app pings the API as soon as the site opens and allows up to three minutes for a response.
+
+The [keep-alive workflow](.github/workflows/keep-alive.yml) is only best effort. GitHub can delay scheduled runs by hours and disables them after 60 days without repository activity. For a dependable setup, use an external uptime monitor that calls `/api/v1/health` every 5 to 10 minutes, or a paid instance that does not sleep. The health check queries the database, so frequent pings also keep Neon awake and use its free compute allowance.
+
+Hosting the API, database and Redis in the same region keeps request latency low.
 
 ## Testing
 
-**Backend (Pytest)**
+**Backend (Pytest)**, which uses an in-memory database and never uploads to R2:
 ```bash
 cd apps/api
-pnpm test
-# Or run manually: pytest -v
+PYTHONPATH=. uv run pytest
 ```
 
-**Frontend (Vitest)**
+**Frontend (Vitest, lint and build)**
 ```bash
 cd apps/web
-pnpm test
+pnpm exec vitest run
+pnpm lint
+pnpm build
 ```
 
-**End-to-End (Playwright)**
+**End-to-End (Playwright)**, with the app running:
 ```bash
 cd apps/web
-pnpm run e2e
+pnpm e2e:headless
 ```
+
+The workflow files under `apps/web/.github/` came with the frontend starter template. GitHub only runs workflows from the root `.github/` directory, so they do not run.
 
 ## Limitations
 - **Medical Disclaimer:** This system is built strictly for educational software engineering purposes. The `TinyCNN` model architecture is drastically downscaled for rapid compilation and is in no way fit for actual medical diagnosis.

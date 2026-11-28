@@ -1,4 +1,4 @@
-import { ImagePlus, UploadCloud, AlertCircle } from "lucide-react"
+import { AlertCircle, ImagePlus, UploadCloud } from "lucide-react"
 import { useDragAndDrop } from "../../../hooks/use-drag-and-drop"
 import { cn } from "../../../lib/utils"
 

@@ -1,5 +1,4 @@
 import { ReactNode } from "react";
-import { MotionReveal } from "./motion-reveal";
 
 interface PageTitleProps {
   icon: ReactNode;

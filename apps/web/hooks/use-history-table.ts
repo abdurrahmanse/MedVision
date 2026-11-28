@@ -88,6 +88,8 @@ export function useHistoryTable(predictions: PredictionResult[]) {
     sortOrder,
     toggleSort,
     totalPages,
+    startIndex,
+    itemsPerPage,
     visiblePredictions,
     processedDataCount: processedData.length
   };

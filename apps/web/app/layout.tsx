@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { preconnect } from "react-dom";
+import { API_BASE } from "lib/config";
 import { Rajdhani } from "next/font/google";
 import { AppProviders } from "components/providers/app-providers";
 import { Navbar } from "components/layout/navbar";
@@ -19,7 +21,6 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
 }
 
 import { siteMetadata } from "config/metadata";
@@ -27,6 +28,9 @@ import { siteMetadata } from "config/metadata";
 export const metadata: Metadata = siteMetadata;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Open the connection to the API early (DNS + TLS) so the first request is faster
+  preconnect(API_BASE);
+
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${rajdhani.className} min-h-screen flex flex-col bg-white dark:bg-gray-950 text-slate-900 dark:text-slate-50 transition-colors duration-500 selection:bg-blue-500 selection:text-white`}>
