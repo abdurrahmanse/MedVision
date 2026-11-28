@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import get_db, use_autocommit
 
 router = APIRouter()
 
@@ -17,6 +17,7 @@ class HealthResponse(BaseModel):
 async def health_check(db: AsyncSession = Depends(get_db)) -> HealthResponse:
     # Ping the database to keep Neon Postgres awake
     try:
+        await use_autocommit(db)
         await db.execute(text("SELECT 1"))
         db_status = "connected"
     except Exception:

@@ -11,10 +11,13 @@ from app.core.redis import get_redis_client, mark_redis_unavailable
 from app.models.prediction import Prediction
 from app.repositories.prediction_repository import PredictionRepository
 from app.schemas.prediction import PredictionResponse
+from app.services.image_service import ImageService
 
 CACHE_KEY_ALL = "predictions:all"
 LIST_CACHE_TTL_SECONDS = 300
 ITEM_CACHE_TTL_SECONDS = 3600
+# Bump when the shape of the analysis response changes
+ANALYSIS_CACHE_PREFIX = "analysis:v1"
 
 
 def _serialize(record: Prediction) -> dict:
@@ -169,3 +172,32 @@ class PredictionService:
         payload = _serialize(pred)
         await _cache_set(cache_key, payload, ITEM_CACHE_TTL_SECONDS)
         return payload
+
+    @staticmethod
+    async def get_analysis(db: AsyncSession, predictor, prediction_id: str, request_id: str = "unknown"):
+        """Recompute the stored image through the loaded model and explain the result."""
+        if not predictor:
+            raise APIError(code="MODEL_UNAVAILABLE", message="The inference model is currently unavailable.", status_code=503)
+
+        record = await PredictionService.get_prediction_by_id(db, prediction_id, request_id)
+        cache_key = f"{ANALYSIS_CACHE_PREFIX}:{predictor.model_config['version']}:{prediction_id}"
+        cached = await _cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        image = await ImageService.load_stored_image(record["image_url"])
+        try:
+            analysis = await asyncio.to_thread(predictor.analyze, image)
+        except Exception as e:
+            logger.error("analysis failed", extra={"request_id": request_id, "prediction_id": prediction_id, "error": str(e)})
+            raise APIError(code="ANALYSIS_FAILED", message="The image could not be analyzed.", status_code=500)
+
+        # Lets the user verify that the system reproduces what it saved
+        confidence = max(analysis["pneumonia_probability"], analysis["normal_probability"])
+        analysis["matches_saved_result"] = (
+            analysis["predicted_class"] == record["predicted_class"]
+            and analysis["model_version"] == record["model_version"]
+            and abs(confidence - record["confidence"]) < 0.001
+        )
+        await _cache_set(cache_key, analysis, ITEM_CACHE_TTL_SECONDS)
+        return analysis

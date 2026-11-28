@@ -82,6 +82,13 @@ def _decode_and_validate(contents: bytes) -> Image.Image:
     return pil_image
 
 
+def _decode_stored_image(contents: bytes) -> Image.Image:
+    # Validated at upload time, so it only needs decoding
+    image = Image.open(BytesIO(contents))
+    image.load()
+    return image
+
+
 def _store_image(contents: bytes, filename: str, content_type: str) -> str:
     """Save to Cloudflare R2 when configured, otherwise to local storage. Returns the image URL."""
     if (
@@ -104,7 +111,30 @@ def _store_image(contents: bytes, filename: str, content_type: str) -> str:
     return f"/storage/uploads/{filename}"
 
 
+def _read_stored_image(image_url: str) -> bytes:
+    """Load an uploaded image from our own storage. Arbitrary URLs are never fetched."""
+    filename = os.path.basename(image_url)
+    if image_url.startswith("/storage/uploads/"):
+        with open(os.path.join(STORAGE_DIR, filename), "rb") as f:
+            return f.read()
+
+    public_url = settings.cloudflare_r2_public_url.rstrip("/")
+    if not (settings.cloudflare_r2_bucket_name and public_url and image_url == f"{public_url}/uploads/{filename}"):
+        raise FileNotFoundError("The image is not in the configured storage")
+    stored = _get_r2_client().get_object(Bucket=settings.cloudflare_r2_bucket_name, Key=f"uploads/{filename}")
+    return stored["Body"].read()
+
+
 class ImageService:
+    @staticmethod
+    async def load_stored_image(image_url: str) -> Image.Image:
+        try:
+            contents = await asyncio.to_thread(_read_stored_image, image_url)
+        except Exception as e:
+            logger.warning(f"Stored image could not be read: {type(e).__name__}")
+            raise APIError(code="IMAGE_UNAVAILABLE", message="The original image is no longer available, so it cannot be analyzed.", status_code=404)
+        return await asyncio.to_thread(_decode_stored_image, contents)
+
     @staticmethod
     async def process_upload(image: UploadFile) -> tuple[Image.Image, str, str]:
         """

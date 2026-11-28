@@ -1,3 +1,4 @@
+import { ModelAnalysis } from "components/features/analysis/model-analysis"
 import { NeoBadge } from "components/ui/neo-badge"
 import { PageTitle } from "components/ui/page-title"
 import { ActivitySquare, ArrowLeft, Clock, Cpu, Fingerprint, ShieldCheck, Stethoscope } from "lucide-react"
@@ -41,7 +42,7 @@ export default async function PredictionDetailPage({ params }: PredictionDetailP
   const createdAt = new Date(prediction.created_at)
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-0 sm:py-12">
+    <div className="mx-auto w-full max-w-7xl px-4 pt-24 pb-8 sm:px-0 sm:pt-28 sm:pb-12">
       <Link
         href="/history"
         className="group mb-8 inline-flex w-fit items-center gap-3 rounded-xl border-2 border-gray-200 bg-white px-5 py-2.5 font-bold text-gray-700 shadow-sm transition-all hover:border-black hover:text-black hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-white dark:hover:text-white dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,1)]"
@@ -135,6 +136,11 @@ export default async function PredictionDetailPage({ params }: PredictionDetailP
           </div>
         </div>
       </div>
+
+      <ModelAnalysis
+        predictionId={prediction.id}
+        imageUrl={prediction.image_url ? resolveImageUrl(prediction.image_url) : null}
+      />
     </div>
   )
 }

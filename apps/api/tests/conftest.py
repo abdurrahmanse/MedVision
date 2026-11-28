@@ -1,11 +1,19 @@
 import pytest
 import pytest_asyncio
 import asyncio
+import tempfile
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import os
 import io
 from PIL import Image
+
+# Set before the app is imported. These override any .env file, so tests never
+# upload to the real R2 bucket or need a running database.
+os.environ["CLOUDFLARE_R2_BUCKET_NAME"] = ""
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"
+os.environ["STORAGE_PATH"] = tempfile.mkdtemp(prefix="medvision-test-")
 
 from app.main import app
 from app.core.database import Base, get_db
