@@ -1,6 +1,11 @@
 .venv
+node_modules
 __pycache__
 *.pyc
 .pytest_cache
+.env*
+*.log
+*.err
+tests
 test_uploads
-storage/images
+storage

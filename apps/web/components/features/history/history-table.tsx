@@ -20,83 +20,35 @@ import {
   Search,
   Target,
 } from "lucide-react"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
-import { useMemo, useState } from "react"
 import { PredictionResult } from "types"
-import { useHistoryTable, ViewMode, FilterClass, SortField } from "hooks/use-history-table"
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+import { FilterClass, useHistoryTable } from "hooks/use-history-table"
+import { resolveImageUrl } from "lib/config"
 
 interface HistoryTableProps {
   predictions: PredictionResult[]
 }
 
-type ViewMode = "table" | "grid"
-type FilterClass = "All" | "Normal" | "Pneumonia"
-type SortField = "date" | "confidence"
-type SortOrder = "asc" | "desc"
-
 export function HistoryTable({ predictions }: HistoryTableProps) {
   const router = useRouter()
-  const [currentPage, setCurrentPage] = useState(1)
-  const [viewMode, setViewMode] = useState<ViewMode>("table")
-  const [searchQuery, setSearchQuery] = useState("")
-  const [filterClass, setFilterClass] = useState<FilterClass>("All")
-  const [sortField, setSortField] = useState<SortField>("date")
-  const [sortOrder, setSortOrder] = useState<SortOrder>("desc")
-
-  const itemsPerPage = viewMode === "table" ? 5 : 8
-
-  // Process data: Search -> Filter -> Sort
-  const processedData = useMemo(() => {
-    let data = [...predictions]
-
-    // Search
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase()
-      data = data.filter(
-        (p) =>
-          p.id.toLowerCase().includes(query) || new Date(p.created_at).toLocaleString().toLowerCase().includes(query)
-      )
-    }
-
-    // Filter
-    if (filterClass !== "All") {
-      data = data.filter((p) => p.predicted_class === filterClass)
-    }
-
-    // Sort
-    data.sort((a, b) => {
-      let comparison = 0
-      if (sortField === "date") {
-        comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      } else if (sortField === "confidence") {
-        comparison = a.confidence - b.confidence
-      }
-      return sortOrder === "asc" ? comparison : -comparison
-    })
-
-    return data
-  }, [predictions, searchQuery, filterClass, sortField, sortOrder])
-
-  const totalPages = Math.max(1, Math.ceil(processedDataCount / itemsPerPage))
-
-  // Ensure current page is valid after filtering
-  if (currentPage > totalPages) {
-    setCurrentPage(totalPages)
-  }
-
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const visiblePredictions = processedData.slice(startIndex, startIndex + itemsPerPage)
-
-  const toggleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortOrder(sortOrder === "asc" ? "desc" : "asc")
-    } else {
-      setSortField(field)
-      setSortOrder("desc")
-    }
-  }
+  const {
+    currentPage,
+    setCurrentPage,
+    viewMode,
+    setViewMode,
+    searchQuery,
+    setSearchQuery,
+    filterClass,
+    setFilterClass,
+    sortField,
+    toggleSort,
+    totalPages,
+    startIndex,
+    itemsPerPage,
+    visiblePredictions,
+    processedDataCount,
+  } = useHistoryTable(predictions)
 
   return (
     <div className="flex flex-col space-y-6">
@@ -109,10 +61,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
             type="text"
             placeholder="Search ID or Date..."
             value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value)
-              setCurrentPage(1)
-            }}
+            onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full rounded-xl border border-gray-200 bg-white/50 py-2.5 pr-4 pl-9 text-sm font-medium transition-all focus:ring-2 focus:ring-blue-500 focus:outline-none dark:border-gray-700 dark:bg-gray-800/50"
           />
         </div>
@@ -124,10 +73,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
             {(["All", "Normal", "Pneumonia"] as FilterClass[]).map((c) => (
               <button
                 key={c}
-                onClick={() => {
-                  setFilterClass(c)
-                  setCurrentPage(1)
-                }}
+                onClick={() => setFilterClass(c)}
                 className={cn(
                   "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all sm:text-sm",
                   filterClass === c
@@ -148,6 +94,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
           {/* View Toggles */}
           <div className="ml-auto flex items-center rounded-xl bg-gray-100 p-1 sm:ml-0 dark:bg-gray-800">
             <button
+              aria-label="Table view"
               onClick={() => {
                 setViewMode("table")
                 setCurrentPage(1)
@@ -162,6 +109,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
               <List className="h-4 w-4" />
             </button>
             <button
+              aria-label="Grid view"
               onClick={() => {
                 setViewMode("grid")
                 setCurrentPage(1)
@@ -245,7 +193,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
                           <td className="px-4 py-4 whitespace-nowrap sm:px-8 sm:py-6">
                             {p.image_url ? (
                               <Image
-                                src={p.image_url.startsWith("http") ? p.image_url : `${API_BASE}${p.image_url}`}
+                                src={resolveImageUrl(p.image_url)}
                                 alt="Scan"
                                 width={80}
                                 height={80}
@@ -306,7 +254,7 @@ export function HistoryTable({ predictions }: HistoryTableProps) {
                     <div className="relative z-10 mb-4 w-full">
                       {p.image_url ? (
                         <Image
-                          src={p.image_url.startsWith("http") ? p.image_url : `${API_BASE}${p.image_url}`}
+                          src={resolveImageUrl(p.image_url)}
                           alt="Scan"
                           width={400}
                           height={400}

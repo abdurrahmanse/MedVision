@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { usePredictMutation } from "./use-predictions"
 
 export function usePredictForm() {
@@ -6,6 +6,12 @@ export function usePredictForm() {
   const [preview, setPreview] = useState<string | null>(null)
 
   const mutation = usePredictMutation()
+
+  // Release each preview blob once it is replaced, cleared or the page unmounts
+  useEffect(() => {
+    if (!preview) return
+    return () => URL.revokeObjectURL(preview)
+  }, [preview])
 
   const handleFileDrop = useCallback(
     (selectedFile: File) => {

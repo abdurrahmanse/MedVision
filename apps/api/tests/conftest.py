@@ -14,7 +14,7 @@ from app.core.database import Base, get_db
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 engine = create_async_engine(TEST_DATABASE_URL, echo=False)
-TestingSessionLocal = async_sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 async def override_get_db():
     async with TestingSessionLocal() as session:
@@ -31,6 +31,8 @@ async def prepare_database():
         await conn.run_sync(Base.metadata.drop_all)
 
 class MockPredictor:
+    model_config = {"version": "v1-mock", "input_size": [1, 28, 28]}
+
     def predict(self, image: Image.Image) -> dict:
         return {
             "predicted_class": "Pneumonia",
@@ -51,7 +53,8 @@ async def client():
 
 @pytest.fixture
 def valid_image_bytes():
-    img = Image.new('RGB', (100, 100), color = 'white')
+    # Grayscale with strong contrast, so it passes the X-ray heuristic
+    img = Image.linear_gradient('L').resize((100, 100)).convert('RGB')
     img_byte_arr = io.BytesIO()
     img.save(img_byte_arr, format='JPEG')
     return img_byte_arr.getvalue()

@@ -1,51 +1,43 @@
 import os
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.core.logging import LoggingMiddleware, logger
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
-from app.core.redis import init_redis, close_redis
-from app.ml.predict import PneumoniaPredictor
+from app.core.database import engine
 from app.core.errors import APIError, api_error_handler, global_exception_handler
-from app.core.rate_limit import setup_rate_limiting, limiter
+from app.core.logging import LoggingMiddleware, logger
+from app.core.paths import resolve_path
+from app.core.rate_limit import setup_rate_limiting
+from app.core.redis import close_redis, init_redis
+from app.ml.predict import PneumoniaPredictor
 
 settings = get_settings()
+storage_dir = resolve_path(settings.storage_path)
+os.makedirs(storage_dir, exist_ok=True)
 
-def resolve_path(path: str) -> str:
-    """Helper to resolve paths correctly whether running from root or apps/api."""
-    if os.path.exists(path) or os.path.isabs(path):
-        return os.path.abspath(path)
-    # Fallback: assume path is relative to the repository root, but we are in apps/api
-    root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
-    if path.startswith("./"):
-        return os.path.join(root_path, path[2:])
-    return os.path.join(root_path, path)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
     logger.info(f"MedVision API starting in '{settings.environment}' mode...")
-    
+
     # Initialize Redis connection
     await init_redis()
-    
+
     logger.info("Loading ML model into memory...")
-    # Resolve the model path safely
-    model_file_path = resolve_path(settings.model_path)
-    models_dir = os.path.dirname(model_file_path)
-    os.makedirs(models_dir, exist_ok=True)
+    models_dir = os.path.dirname(resolve_path(settings.model_path))
     app.state.predictor = PneumoniaPredictor(models_dir=models_dir)
-    
-    # Ensure storage directory exists
-    storage_dir = resolve_path(settings.storage_path)
-    os.makedirs(storage_dir, exist_ok=True)
     yield
     # Shutdown
     logger.info("MedVision API shutting down...")
     await close_redis()
+    await engine.dispose()
+
 
 app = FastAPI(
     title="MedVision API",
@@ -60,20 +52,21 @@ app.add_exception_handler(APIError, api_error_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 setup_rate_limiting(app)
 
-# CORS Middleware
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# CORS Middleware. The API uses no cookies, so credentials stay disabled (required for a "*" origin)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
+    max_age=86400,
 )
 
 app.add_middleware(LoggingMiddleware)
 
 # Mount Static Files dynamically from settings
-storage_dir = resolve_path(settings.storage_path)
-os.makedirs(storage_dir, exist_ok=True)
 app.mount("/storage/uploads", StaticFiles(directory=storage_dir), name="uploads")
 
 # Register API routes

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { HistoryTable } from 'components/features/history/history-table';
 
 describe('History Table Rendering', () => {
@@ -31,14 +31,17 @@ describe('History Table Rendering', () => {
     expect(screen.getByText(/Version/i)).toBeInTheDocument();
     expect(screen.getByText(/Date/i)).toBeInTheDocument();
 
+    // Scope to the rows: the filter toolbar also contains the class names
+    const rows = within(screen.getAllByRole('rowgroup')[1]!);
+
     // Check row 1
-    expect(screen.getByText('Normal')).toBeInTheDocument();
-    expect(screen.getByText('95.0%')).toBeInTheDocument();
-    expect(screen.getByText('v1.0')).toBeInTheDocument();
+    expect(rows.getByText('Normal')).toBeInTheDocument();
+    expect(rows.getByText('95.0%')).toBeInTheDocument();
+    expect(rows.getByText('v1.0')).toBeInTheDocument();
 
     // Check row 2
-    expect(screen.getByText('Pneumonia')).toBeInTheDocument();
-    expect(screen.getByText('88.0%')).toBeInTheDocument();
-    expect(screen.getByText('v1.1')).toBeInTheDocument();
+    expect(rows.getByText('Pneumonia')).toBeInTheDocument();
+    expect(rows.getByText('88.0%')).toBeInTheDocument();
+    expect(rows.getByText('v1.1')).toBeInTheDocument();
   });
 });

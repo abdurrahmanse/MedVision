@@ -1,5 +1,5 @@
 import { apiClient } from "../api-client";
-import { PredictionResult, PredictionResultSchema } from "../schemas/prediction";
+import { PredictionResultSchema } from "../schemas/prediction";
 import { z } from "zod";
 
 export const getPredictions = async () => {

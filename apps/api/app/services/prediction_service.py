@@ -1,23 +1,68 @@
-import time
+import asyncio
 import json
+import time
+
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi.encoders import jsonable_encoder
 
-from app.models.prediction import Prediction
-from app.repositories.prediction_repository import PredictionRepository
 from app.core.errors import APIError
 from app.core.logging import logger
-from app.core.redis import get_redis_client
+from app.core.redis import get_redis_client, mark_redis_unavailable
+from app.models.prediction import Prediction
+from app.repositories.prediction_repository import PredictionRepository
+from app.schemas.prediction import PredictionResponse
 
 CACHE_KEY_ALL = "predictions:all"
+LIST_CACHE_TTL_SECONDS = 300
+ITEM_CACHE_TTL_SECONDS = 3600
+
+
+def _serialize(record: Prediction) -> dict:
+    return PredictionResponse.model_validate(record).model_dump(mode="json")
+
+
+# Cache helpers never raise: if Redis fails, requests fall through to the database
+async def _cache_get(key: str):
+    client = await get_redis_client()
+    if not client:
+        return None
+    try:
+        cached = await client.get(key)
+        return json.loads(cached) if cached else None
+    except Exception as e:
+        logger.warning(f"Cache read failed: {type(e).__name__}")
+        mark_redis_unavailable()
+        return None
+
+
+async def _cache_set(key: str, value, ttl: int) -> None:
+    client = await get_redis_client()
+    if not client:
+        return
+    try:
+        await client.set(key, json.dumps(value), ex=ttl)
+    except Exception as e:
+        logger.warning(f"Cache write failed: {type(e).__name__}")
+        mark_redis_unavailable()
+
+
+async def _cache_delete(key: str) -> None:
+    client = await get_redis_client()
+    if not client:
+        return
+    try:
+        await client.delete(key)
+    except Exception as e:
+        logger.warning(f"Cache invalidation failed: {type(e).__name__}")
+        mark_redis_unavailable()
+
 
 class PredictionService:
     """
     Business Logic Layer.
     Strictly handles orchestrating ML inference, mapping data, and Redis caching.
     """
-    
+
     @staticmethod
     async def run_inference_and_save(
         db: AsyncSession,
@@ -34,30 +79,27 @@ class PredictionService:
             "request_id": request_id,
             "prediction_id": prediction_id
         })
-        start_time = time.time()
+        start_time = time.perf_counter()
 
-        # 1. Execute Machine Learning Inference
+        # 1. Execute Machine Learning Inference (in a worker thread so other requests are not blocked)
         try:
-            ml_result = predictor.predict(pil_image)
-            latency_ms = (time.time() - start_time) * 1000
-            
-            logger.info("prediction completed", extra={
-                "request_id": request_id,
-                "prediction_id": prediction_id,
-                "model_version": ml_result['model_version'],
-                "latency_ms": round(latency_ms, 2)
-            })
-            
+            ml_result = await asyncio.to_thread(predictor.predict, pil_image)
         except Exception as e:
-            latency_ms = (time.time() - start_time) * 1000
             logger.error("prediction failed", extra={
                 "request_id": request_id,
                 "prediction_id": prediction_id,
                 "error": str(e),
-                "latency_ms": round(latency_ms, 2)
+                "latency_ms": round((time.perf_counter() - start_time) * 1000, 2)
             })
-            raise APIError(code="PREDICTION_FAILED", message=f"ML Inference failed: {str(e)}", status_code=500)
-            
+            raise APIError(code="PREDICTION_FAILED", message="ML inference failed.", status_code=500)
+
+        logger.info("prediction completed", extra={
+            "request_id": request_id,
+            "prediction_id": prediction_id,
+            "model_version": ml_result['model_version'],
+            "latency_ms": round((time.perf_counter() - start_time) * 1000, 2)
+        })
+
         # 2. Construct Domain Model
         db_pred = Prediction(
             id=prediction_id,
@@ -66,79 +108,64 @@ class PredictionService:
             confidence=ml_result["confidence"],
             model_version=ml_result["model_version"]
         )
-        
+
         # 3. Delegate to Repository for Persistence
         try:
             record = await PredictionRepository.create(db, db_pred)
-            
-            # 4. Invalidate Cache
-            redis_client = await get_redis_client()
-            if redis_client:
-                await redis_client.delete(CACHE_KEY_ALL)
-                
-            return record
         except Exception as e:
             await db.rollback()
-            print(f"DB ERROR: {str(e)}"); logger.error("database operation failed", extra={
+            logger.error("database operation failed", extra={
                 "request_id": request_id,
                 "prediction_id": prediction_id,
                 "error": str(e)
             })
             raise APIError(code="DATABASE_ERROR", message="Failed to save prediction record.", status_code=500)
 
+        # 4. Invalidate Cache
+        await _cache_delete(CACHE_KEY_ALL)
+        return record
+
     @staticmethod
     async def get_all_predictions(db: AsyncSession, request_id: str = "unknown"):
         # 1. Check Redis Cache
-        redis_client = await get_redis_client()
-        if redis_client:
-            cached_data = await redis_client.get(CACHE_KEY_ALL)
-            if cached_data:
-                logger.info("cache hit", extra={"request_id": request_id, "key": CACHE_KEY_ALL})
-                return json.loads(cached_data)
-                
+        cached = await _cache_get(CACHE_KEY_ALL)
+        if cached is not None:
+            logger.info("cache hit", extra={"request_id": request_id, "key": CACHE_KEY_ALL})
+            return cached
+
         # 2. Fetch from PostgreSQL
         try:
-            records = await PredictionRepository.get_all(db)
-            encoded_records = jsonable_encoder(records)
-            
-            # 3. Store in Redis Cache
-            if redis_client:
-                await redis_client.set(CACHE_KEY_ALL, json.dumps(encoded_records), ex=300) # 5 min expiry
-                
-            return records
+            records = await PredictionRepository.get_recent(db)
         except Exception as e:
-            print(f"DB ERROR: {str(e)}"); logger.error("database operation failed", extra={
-                "request_id": request_id,
-                "error": str(e)
-            })
+            logger.error("database operation failed", extra={"request_id": request_id, "error": str(e)})
             raise APIError(code="DATABASE_ERROR", message="Failed to fetch history.", status_code=500)
+
+        # 3. Store in Redis Cache
+        payload = [_serialize(record) for record in records]
+        await _cache_set(CACHE_KEY_ALL, payload, LIST_CACHE_TTL_SECONDS)
+        return payload
 
     @staticmethod
     async def get_prediction_by_id(db: AsyncSession, prediction_id: str, request_id: str = "unknown"):
-        # We can also cache individual items if needed
         cache_key = f"prediction:{prediction_id}"
-        redis_client = await get_redis_client()
-        
-        if redis_client:
-            cached_data = await redis_client.get(cache_key)
-            if cached_data:
-                logger.info("cache hit", extra={"request_id": request_id, "key": cache_key})
-                return json.loads(cached_data)
+        cached = await _cache_get(cache_key)
+        if cached is not None:
+            logger.info("cache hit", extra={"request_id": request_id, "key": cache_key})
+            return cached
 
         try:
             pred = await PredictionRepository.get_by_id(db, prediction_id)
         except Exception as e:
-            print(f"DB ERROR: {str(e)}"); logger.error("database operation failed", extra={
+            logger.error("database operation failed", extra={
                 "request_id": request_id,
                 "prediction_id": prediction_id,
                 "error": str(e)
             })
             raise APIError(code="DATABASE_ERROR", message="Database query failed.", status_code=500)
-            
+
         if not pred:
             raise APIError(code="NOT_FOUND", message="Prediction not found", status_code=404)
-            
-        if redis_client:
-            await redis_client.set(cache_key, json.dumps(jsonable_encoder(pred)), ex=3600) # 1 hr expiry
-            
-        return pred
+
+        payload = _serialize(pred)
+        await _cache_set(cache_key, payload, ITEM_CACHE_TTL_SECONDS)
+        return payload

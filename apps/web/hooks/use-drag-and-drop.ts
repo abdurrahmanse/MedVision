@@ -19,6 +19,8 @@ export function useDragAndDrop({ onFileDrop, accept = ["image/jpeg", "image/png"
   const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    // Moving over a child element also fires "leave", which would make the highlight flicker
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setIsDragging(false);
   }, []);
 
@@ -35,9 +37,9 @@ export function useDragAndDrop({ onFileDrop, accept = ["image/jpeg", "image/png"
 
     const files = Array.from(e.dataTransfer.files);
     
-    if (files.length === 0) return;
-    
     const file = files[0];
+
+    if (!file) return;
     
     if (accept.length > 0 && !accept.includes(file.type)) {
       setError(`Invalid file type. Accepted types: ${accept.join(", ")}`);

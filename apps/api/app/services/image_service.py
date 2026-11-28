@@ -1,28 +1,108 @@
+import asyncio
 import os
 import uuid
+from functools import lru_cache
 from io import BytesIO
+
+from fastapi import UploadFile
+from PIL import Image, ImageStat
 
 from app.core.config import get_settings
 from app.core.errors import APIError
-from fastapi import UploadFile
-from PIL import Image
+from app.core.logging import logger
+from app.core.paths import resolve_path
 
 settings = get_settings()
 
 MAX_FILE_SIZE = settings.max_upload_size
+# A small compressed file can decode into a huge bitmap, so cap the pixel count to protect memory
+MAX_IMAGE_PIXELS = 25_000_000
+# The X-ray heuristic only needs a sample of the pixels
+HEURISTIC_MAX_SIDE = 512
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png"}
-
-def resolve_path(path: str) -> str:
-    """Helper to resolve paths correctly whether running from root or apps/api."""
-    if os.path.exists(path) or os.path.isabs(path):
-        return os.path.abspath(path)
-    root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../"))
-    if path.startswith("./"):
-        return os.path.join(root_path, path[2:])
-    return os.path.join(root_path, path)
 
 # Use config storage path safely resolved
 STORAGE_DIR = resolve_path(settings.storage_path)
+
+
+@lru_cache
+def _get_r2_client():
+    """Build the R2 client once: creating a boto3 client per upload is slow."""
+    # Imported lazily to keep API startup fast
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "s3",
+        endpoint_url=settings.cloudflare_r2_endpoint_url,
+        aws_access_key_id=settings.cloudflare_r2_access_key_id,
+        aws_secret_access_key=settings.cloudflare_r2_secret_access_key,
+        region_name="auto",
+        config=Config(connect_timeout=5, read_timeout=15, retries={"max_attempts": 3}),
+    )
+
+
+def _decode_and_validate(contents: bytes) -> Image.Image:
+    invalid_image = APIError(code="INVALID_IMAGE", message="Invalid or corrupted image file.", status_code=400)
+    try:
+        pil_image = Image.open(BytesIO(contents))
+        width, height = pil_image.size
+    except Exception:
+        raise invalid_image
+
+    if width < 28 or height < 28:
+        raise APIError(code="INVALID_IMAGE", message="Image dimensions too small (minimum 28x28).", status_code=400)
+    if width * height > MAX_IMAGE_PIXELS:
+        raise APIError(code="INVALID_IMAGE", message="Image dimensions too large (maximum 25 megapixels).", status_code=400)
+
+    try:
+        pil_image.load()  # Full decode, so truncated files are rejected here
+        rgb_img = pil_image.convert("RGB")
+    except Exception:
+        raise invalid_image
+
+    # ─── Out-Of-Distribution (OOD) X-Ray Heuristic Check ───
+    # Check if the image is actually a grayscale X-ray, reject color photos and selfies
+    scale = min(1.0, HEURISTIC_MAX_SIDE / max(width, height))
+    if scale < 1.0:
+        # NEAREST keeps the original pixel distribution (no smoothing of the contrast)
+        size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        rgb_img = rgb_img.resize(size, Image.Resampling.NEAREST)
+    stat = ImageStat.Stat(rgb_img)
+
+    r_mean, g_mean, b_mean = stat.mean
+    color_variance = abs(r_mean - g_mean) + abs(g_mean - b_mean) + abs(b_mean - r_mean)
+    if color_variance > 15:
+        raise APIError(code="NOT_AN_XRAY", message="This image contains too much color. Please upload a valid grayscale chest X-ray.", status_code=422)
+
+    if sum(stat.stddev) / 3 < 15:
+        raise APIError(code="NOT_AN_XRAY", message="This image lacks the contrast of an X-ray. Please upload a valid chest X-ray.", status_code=422)
+    # ───────────────────────────────────────────────────────
+
+    return pil_image
+
+
+def _store_image(contents: bytes, filename: str, content_type: str) -> str:
+    """Save to Cloudflare R2 when configured, otherwise to local storage. Returns the image URL."""
+    if (
+        settings.cloudflare_r2_bucket_name
+        and settings.cloudflare_r2_endpoint_url
+        and settings.cloudflare_r2_public_url
+    ):
+        _get_r2_client().put_object(
+            Bucket=settings.cloudflare_r2_bucket_name,
+            Key=f"uploads/{filename}",
+            Body=contents,
+            ContentType=content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+        return f"{settings.cloudflare_r2_public_url.rstrip('/')}/uploads/{filename}"
+
+    os.makedirs(STORAGE_DIR, exist_ok=True)
+    with open(os.path.join(STORAGE_DIR, filename), "wb") as f:
+        f.write(contents)
+    return f"/storage/uploads/{filename}"
+
 
 class ImageService:
     @staticmethod
@@ -30,83 +110,26 @@ class ImageService:
         """
         Validates the uploaded file, saves it to storage, and returns the PIL image and URL.
         """
-        os.makedirs(STORAGE_DIR, exist_ok=True)
-
         if not image:
             raise APIError(code="INVALID_FILE", message="No image provided", status_code=400)
-            
+
         if image.content_type not in ALLOWED_MIME_TYPES:
             raise APIError(code="INVALID_IMAGE", message="Invalid file type. Only JPEG and PNG are supported.", status_code=400)
-            
-        contents = await image.read()
+
+        # Read at most one byte past the limit instead of loading an arbitrarily large file
+        contents = await image.read(MAX_FILE_SIZE + 1)
         if len(contents) > MAX_FILE_SIZE:
             raise APIError(code="FILE_TOO_LARGE", message="File too large. Maximum size is 5MB.", status_code=413)
-            
-        try:
-            pil_image = Image.open(BytesIO(contents))
-            pil_image.verify()
-        except Exception:
-            raise APIError(code="INVALID_IMAGE", message="Invalid or corrupted image file.", status_code=400)
-            
-        pil_image = Image.open(BytesIO(contents))
-        
-        width, height = pil_image.size
-        if width < 28 or height < 28:
-            raise APIError(code="INVALID_IMAGE", message="Image dimensions too small (minimum 28x28).", status_code=400)
 
-        # ─── Out-Of-Distribution (OOD) X-Ray Heuristic Check ───
-        # Check if the image is actually a grayscale X-ray, reject color photos and selfies
-        from PIL import ImageStat
-        rgb_img = pil_image.convert("RGB")
-        stat = ImageStat.Stat(rgb_img)
-        
-        r_mean, g_mean, b_mean = stat.mean
-        color_variance = abs(r_mean - g_mean) + abs(g_mean - b_mean) + abs(b_mean - r_mean)
-        if color_variance > 15:
-            raise APIError(code="NOT_AN_XRAY", message="This image contains too much color. Please upload a valid grayscale chest X-ray.", status_code=422)
-            
-        r_std, g_std, b_std = stat.stddev
-        avg_std = (r_std + g_std + b_std) / 3
-        if avg_std < 15:
-            raise APIError(code="NOT_AN_XRAY", message="This image lacks the contrast of an X-ray. Please upload a valid chest X-ray.", status_code=422)
-        # ───────────────────────────────────────────────────────
+        # Decoding and uploading are blocking work, so keep them off the event loop
+        pil_image = await asyncio.to_thread(_decode_and_validate, contents)
 
-        # Save file to Cloudflare R2 or local depending on config
         prediction_id = str(uuid.uuid4())
         ext = ".png" if image.content_type == "image/png" else ".jpg"
-        filename = f"{prediction_id}{ext}"
-        
-        if settings.cloudflare_r2_bucket_name and settings.cloudflare_r2_endpoint_url:
-            import asyncio
+        try:
+            image_url = await asyncio.to_thread(_store_image, contents, f"{prediction_id}{ext}", image.content_type)
+        except Exception as e:
+            logger.error("image storage failed", extra={"prediction_id": prediction_id, "error": str(e)})
+            raise APIError(code="STORAGE_ERROR", message="Failed to store the image. Please try again.", status_code=502)
 
-            import boto3
-            
-            s3_client = boto3.client(
-                's3',
-                endpoint_url=settings.cloudflare_r2_endpoint_url,
-                aws_access_key_id=settings.cloudflare_r2_access_key_id,
-                aws_secret_access_key=settings.cloudflare_r2_secret_access_key,
-                region_name='auto'
-            )
-            
-            def upload_to_r2():
-                s3_client.put_object(
-                    Bucket=settings.cloudflare_r2_bucket_name,
-                    Key=f"uploads/{filename}",
-                    Body=contents,
-                    ContentType=image.content_type
-                )
-                
-            await asyncio.to_thread(upload_to_r2)
-            
-            # Use the public URL if provided, otherwise fallback to local
-            base_url = settings.cloudflare_r2_public_url.rstrip('/')
-            image_url = f"{base_url}/uploads/{filename}"
-        else:
-            # Fallback to local storage
-            filepath = os.path.join(STORAGE_DIR, filename)
-            with open(filepath, "wb") as f:
-                f.write(contents)
-            image_url = f"/storage/uploads/{filename}"
-            
         return pil_image, image_url, prediction_id

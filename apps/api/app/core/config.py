@@ -1,4 +1,6 @@
+import os
 from functools import lru_cache
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,6 +25,7 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str
+    sql_echo: bool = False
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
@@ -39,10 +42,20 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",")]
+        # Browsers send origins without a trailing slash, so strip it to keep matching exact
+        return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def resolved_redis_url(self) -> str:
+        """Point the docker-compose "cache" host at localhost when running outside Docker."""
+        parts = urlsplit(self.redis_url)
+        if parts.hostname != "cache" or os.path.exists("/.dockerenv"):
+            return self.redis_url
+        credentials, at, host = parts.netloc.rpartition("@")
+        netloc = credentials + at + host.replace("cache", "127.0.0.1", 1)
+        return urlunsplit(parts._replace(netloc=netloc))
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

@@ -1,60 +1,44 @@
 import { NeoBadge } from "components/ui/neo-badge"
 import { PageTitle } from "components/ui/page-title"
 import { ActivitySquare, ArrowLeft, Clock, Cpu, Fingerprint, ShieldCheck, Stethoscope } from "lucide-react"
+import Image from "next/image"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { PredictionResult, PredictionResultSchema } from "lib/schemas/prediction"
+import { resolveImageUrl, SERVER_API_BASE } from "lib/config"
 
 interface PredictionDetailProps {
   params: Promise<{ id: string }>
 }
 
-async function getPrediction(id: string): Promise<PredictionResult | { error: string; status: number }> {
-  const baseUrl = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-  try {
-    const res = await fetch(`${baseUrl}/api/v1/predictions/${id}`, {
-      cache: "no-store",
-    })
+async function getPrediction(id: string): Promise<PredictionResult | null> {
+  if (!UUID_PATTERN.test(id)) return null
 
-    if (!res.ok) {
-      console.error(`Fetch failed: ${res.status} ${res.statusText}`)
-      const text = await res.text()
-      console.error(`Response body: ${text}`)
-      return { error: `HTTP ${res.status}: ${text}`, status: res.status }
-    }
+  // A saved prediction never changes, so it can be cached instead of fetched on every visit
+  const res = await fetch(`${SERVER_API_BASE}/api/v1/predictions/${id}`, {
+    next: { revalidate: 3600 },
+    signal: AbortSignal.timeout(55_000),
+  })
 
-    const data = await res.json()
-    return PredictionResultSchema.parse(data)
-  } catch (e: any) {
-    console.error("Fetch Exception:", e)
-    return { error: e.message, status: 500 }
-  }
+  if (res.status === 404) return null
+  // Handled by app/error.tsx. Backend URLs and response bodies are never shown to visitors
+  if (!res.ok) throw new Error(`Failed to load prediction (HTTP ${res.status})`)
+
+  return PredictionResultSchema.parse(await res.json())
 }
 
 export default async function PredictionDetailPage({ params }: PredictionDetailProps) {
-  const resolvedParams = await params
-  const prediction = await getPrediction(resolvedParams.id)
-
-  if (prediction && "error" in prediction) {
-    return (
-      <div className="mx-auto mt-20 max-w-7xl py-8 text-center text-2xl font-bold text-red-500">
-        <h2>Diagnostic Error Page</h2>
-        <p>
-          Tried to fetch: {process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}
-          /api/v1/predictions/{resolvedParams.id}
-        </p>
-        <p>Error details: {prediction.error}</p>
-      </div>
-    )
-  }
+  const { id } = await params
+  const prediction = await getPrediction(id)
 
   if (!prediction) {
     notFound()
   }
 
   const isNormal = prediction.predicted_class === "Normal"
-  const API_BASE = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
+  const createdAt = new Date(prediction.created_at)
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-0 sm:py-12">
@@ -80,11 +64,11 @@ export default async function PredictionDetailPage({ params }: PredictionDetailP
           <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl border-2 border-black bg-gray-100 shadow-inner dark:border-white dark:bg-gray-800">
             {prediction.image_url ? (
               <Image
-                src={
-                  prediction.image_url.startsWith("http") ? prediction.image_url : `${API_BASE}${prediction.image_url}`
-                }
+                src={resolveImageUrl(prediction.image_url)}
                 alt="X-ray scan"
                 fill
+                sizes="(min-width: 1024px) 600px, 100vw"
+                priority
                 className="object-cover"
               />
             ) : (
@@ -131,10 +115,10 @@ export default async function PredictionDetailPage({ params }: PredictionDetailP
                 <h3 className="font-bold text-gray-900 dark:text-white">Timestamp</h3>
               </div>
               <p className="text-xl font-black text-gray-800 dark:text-gray-200">
-                {new Date(prediction.created_at).toLocaleDateString()}
+                {createdAt.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" })}
               </p>
               <p className="mt-1 text-sm font-bold text-gray-500">
-                {new Date(prediction.created_at).toLocaleTimeString()}
+                {createdAt.toLocaleTimeString("en-US", { timeZone: "UTC" })} UTC
               </p>
             </div>
           </div>

@@ -1,15 +1,39 @@
 "use client";
 
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "sonner";
+import { ApiError } from "lib/api-client";
+import { API_BASE } from "lib/config";
 import { SmoothScrollProvider } from "./smooth-scroll-provider";
 
-// Initialize QueryClient outside component to avoid recreation
-const queryClient = new QueryClient();
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Show cached data instantly when navigating back, instead of refetching every time
+        staleTime: 60 * 1000,
+        refetchOnWindowFocus: false,
+        // Retrying a 4xx (including rate limits) cannot succeed, so only retry transient failures
+        retry: (failureCount, error) => {
+          const status = error instanceof ApiError ? error.status : undefined;
+          if (status && status < 500) return false;
+          return failureCount < 2;
+        },
+      },
+    },
+  });
+}
 
 export function AppProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(createQueryClient);
+
+  // Wake a sleeping backend as soon as the site opens, before the user needs the API
+  useEffect(() => {
+    fetch(`${API_BASE}/api/v1/health`, { cache: "no-store" }).catch(() => {});
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <SmoothScrollProvider>

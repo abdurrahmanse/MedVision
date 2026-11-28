@@ -3,7 +3,10 @@ import json
 import torch
 import torch.nn as nn
 from PIL import Image
-import torchvision.transforms as transforms
+
+# One thread avoids CPU contention on small shared-CPU instances; the model is tiny
+torch.set_num_threads(1)
+
 
 class TinyCNN(nn.Module):
     def __init__(self):
@@ -32,7 +35,6 @@ class PneumoniaPredictor:
         self.model = None
         self.model_config = None
         self.class_mapping = None
-        self.transform = None
         self.load_model()
 
     def load_model(self):
@@ -45,20 +47,15 @@ class PneumoniaPredictor:
         # Initialize and load weights
         self.model = TinyCNN()
         weights_path = os.path.join(self.models_dir, self.model_config['pytorch_checkpoint'])
-        self.model.load_state_dict(torch.load(weights_path, map_location=torch.device('cpu')))
+        self.model.load_state_dict(torch.load(weights_path, map_location="cpu", weights_only=True))
         self.model.eval()
 
-        # Define preprocessing
-        self.transform = transforms.Compose([
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.5], std=[0.5])
-        ])
-
     def preprocess(self, image: Image.Image):
-        # Ensure grayscale and 28x28
+        # Ensure grayscale and 28x28, then scale to [0, 1] and normalize (mean=0.5, std=0.5)
         image = image.convert('L').resize((28, 28))
-        tensor = self.transform(image)
-        return tensor.unsqueeze(0)  # Add batch dimension (1, 1, 28, 28)
+        pixels = torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
+        tensor = pixels.reshape(1, 28, 28).float() / 255.0
+        return ((tensor - 0.5) / 0.5).unsqueeze(0)  # Add batch dimension (1, 1, 28, 28)
 
     def predict(self, image: Image.Image) -> dict:
         if self.model is None:
@@ -66,7 +63,7 @@ class PneumoniaPredictor:
 
         tensor = self.preprocess(image)
 
-        with torch.no_grad():
+        with torch.inference_mode():
             output = self.model(tensor)
             prob = torch.sigmoid(output).item()
 

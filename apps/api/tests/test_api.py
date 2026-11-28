@@ -1,4 +1,7 @@
+import io
+
 import pytest
+from PIL import Image
 from httpx import AsyncClient
 
 @pytest.mark.asyncio
@@ -78,3 +81,20 @@ async def test_predict_oversized_file(client: AsyncClient):
     response = await client.post("/api/v1/predictions", files=files)
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "FILE_TOO_LARGE"
+
+@pytest.mark.asyncio
+async def test_predict_flat_image_is_rejected(client: AsyncClient, undersized_image_bytes: bytes):
+    buffer = io.BytesIO()
+    Image.new('RGB', (100, 100), color='white').save(buffer, format='JPEG')
+    response = await client.post("/api/v1/predictions", files={"image": ("white.jpg", buffer.getvalue(), "image/jpeg")})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "NOT_AN_XRAY"
+
+@pytest.mark.asyncio
+async def test_timestamps_include_utc_offset(client: AsyncClient, valid_image_bytes: bytes):
+    files = {"image": ("test.jpg", valid_image_bytes, "image/jpeg")}
+    created = (await client.post("/api/v1/predictions", files=files)).json()
+    listed = (await client.get("/api/v1/predictions")).json()
+    fetched = (await client.get(f"/api/v1/predictions/{created['id']}")).json()
+    for record in (created, listed[0], fetched):
+        assert record["created_at"].endswith("Z")

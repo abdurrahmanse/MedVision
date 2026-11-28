@@ -31,7 +31,7 @@ export function MotionReveal({
       initial={{ opacity: 0, ...directions[direction] }}
       whileInView={{ opacity: 1, x: 0, y: 0 }}
       viewport={{ once: true, margin: "-10%" }}
-      transition={{ duration: 0.7, delay: delay, ease: [0.25, 0.46, 0.45, 0.94] }}
+      transition={{ duration: 0.4, delay: delay, ease: [0.25, 0.46, 0.45, 0.94] }}
       className={className}
       style={{ width }}
     >
